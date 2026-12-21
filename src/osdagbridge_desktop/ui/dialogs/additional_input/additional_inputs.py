@@ -370,6 +370,15 @@ class AdditionalInputs(QDialog):
         if member_id is not None:
             self._on_ed_member_id_refreshed(KEY_MP_ED_SELECT_GIRDERS, member_id)
 
+    def _emit_live_template_cad_update(self):
+        """Send the latest Additional Inputs to TemplatePage after callbacks finish."""
+        QTimer.singleShot(
+            0,
+            lambda: self.update_template_page_2d_cad.emit(
+                self.working_input_dict.copy()
+            )
+        )
+
     def design_mode_trigger(self, mode_str: str):  # lifecycle: syncs Optimized/Custom mode across all affected widgets and AdaptiveWidgets
         # Ensures IS Section hidden and welded fields shown correctly on first open
         gd_type_w = self.findChild(QComboBox, KEY_MP_GIRDER_TYPE)
@@ -689,7 +698,7 @@ class AdditionalInputs(QDialog):
         from osdagbridge_desktop.ui.docks.cad_cross_section import CrossSectionCADWidget
         cad = self.findChild(CrossSectionCADWidget, KEY_TS_CAD_PREVIEW)
         if cad:
-            self.update_template_page_2d_cad.emit(cad.params)
+            self.update_template_page_2d_cad.emit(self.default_input_dict)
         
         CustomMessageBox(
             title="Saved",
@@ -718,6 +727,7 @@ class AdditionalInputs(QDialog):
         if isinstance(widget, str):
             self._update_input_dict(key, widget)
             self._update_additional_input_cad()
+            self._emit_live_template_cad_update()
             return
 
         if isinstance(widget, dict):
@@ -727,6 +737,7 @@ class AdditionalInputs(QDialog):
         if isinstance(widget, bool):
             self._update_input_dict(key, widget)
             self._update_additional_input_cad()
+            self._emit_live_template_cad_update()
             return
 
         if isinstance(widget, list):
@@ -751,6 +762,7 @@ class AdditionalInputs(QDialog):
             self._update_input_dict(key, str(corrected))
 
         self._update_additional_input_cad()
+        self._emit_live_template_cad_update()
 
     def _on_field_editing(self, current_text: str, key: str):  # on_change: soft validation while typing — updates dict/CAD only when valid, no popups
         if not current_text.strip():
@@ -765,6 +777,7 @@ class AdditionalInputs(QDialog):
             return  # still typing, value not valid yet
 
         self._update_additional_input_cad()
+        self._emit_live_template_cad_update()
 
     def _update_input_dict(self, key: str, value: str):  # utility: writes a value to working_input_dict, falling back to default if empty
         if value is None or value == "":

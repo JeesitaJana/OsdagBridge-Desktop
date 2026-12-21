@@ -24,7 +24,8 @@ from osdagbridge_core.utils.osi_validator import validate_osi_inputs
 from osdagbridge_core.utils.logger import bridge_logger
 from osdagbridge_desktop.ui.utils.custom_widgets import ToolBarWidget
 from osdagbridge_desktop.ui.utils.custom_cursors import pointing_hand_cursor
-
+import json
+from pathlib import Path
 class LoggerStdoutRedirector:
     def __init__(self, logger_func, original_stdout=None):
         self.logger_func = logger_func
@@ -462,6 +463,7 @@ class CustomWindow(QWidget):
         """
         if self._additional_inputs_dialog is not None:
             self.cad_comp_widget.update_from_osdag_inputs(self.input_dict)
+            self.publish_custom_load_geometry(cad_state)
 
     def _show_additional_inputs(self, target_tab: str | None = None):
         """
@@ -906,6 +908,93 @@ class CustomWindow(QWidget):
                 dialogType=MessageBoxType.Warning
             ).exec()
 
+    def publish_custom_load_geometry(self, input_dict):
+        """Publish bridge geometry in meters for CustomLoadCanvas."""
+
+        footpath = input_dict.get(KEY_FOOTPATH, "None")
+
+        footpath_mode = {
+            "None": "NONE",
+            "Single Side": "SINGLE",
+            "Both Sides": "BOTH",
+        }.get(footpath, "NONE")
+
+        def number(key, default=0.0):
+            value = input_dict.get(key)
+
+            if value in (None, ""):
+                return default
+
+            return float(value)
+
+        median_enabled = str(
+            input_dict.get("geometry.include_median", "No")
+        ).strip().lower() in ("yes", "true", "1")
+
+        geometry = {
+            # Existing geometry
+            "footpath_mode": footpath_mode,
+            "span_length": number(KEY_SPAN),
+            "carriageway_width": number(KEY_CARRIAGEWAY_WIDTH),
+            "top_footpath_width": number(KEY_TS_FOOTPATH_WIDTH),
+            "bottom_footpath_width": number(KEY_TS_FOOTPATH_WIDTH),
+            "number_of_girders": int(
+                number(KEY_TS_NO_OF_GIRDERS, 1)
+            ),
+            "girder_spacing": number(KEY_TS_GIRDER_SPACING),
+
+            # Skew angle
+            "skew_angle": number("geometry.skew_angle"),
+
+            # Median: Yes/No + Additional Inputs
+            "median_enabled": median_enabled,
+            "median_type": input_dict.get(
+                "typical_section.median.type", ""
+            ),
+            "median_width": (
+                number("typical_section.median.width")
+                if median_enabled else 0.0
+            ),
+            "median_height": (
+                number("typical_section.median.height")
+                if median_enabled else 0.0
+            ),
+
+            # Crash barrier: Additional Inputs
+            "crash_barrier_type": input_dict.get(
+                "typical_section.crash_barrier.type", ""
+            ),
+            "crash_barrier_width": number(
+                "typical_section.crash_barrier.width"
+            ),
+            "crash_barrier_height": number(
+                "typical_section.crash_barrier.height"
+            ),
+
+            # Railing: Additional Inputs
+            "railing_type": input_dict.get(
+                "typical_section.railing.type", ""
+            ),
+            "railing_width": number(
+                "typical_section.railing.width"
+            ),
+            "railing_height": number(
+                "typical_section.railing.height"
+            ),
+        }
+
+        geometry_file = Path.home() / "osdagbridge_geometry.json"
+
+        try:
+            with open(geometry_file, "w", encoding="utf-8") as file:
+                json.dump(geometry, file)
+
+        except (PermissionError, OSError) as error:
+            print(
+                "Could not update bridge geometry JSON:",
+                error
+            )
+
     def update_cad_from_inputs(self):
         """
         Collect inputs from InputDock and update 2D-CAD
@@ -926,7 +1015,7 @@ class CustomWindow(QWidget):
 
         # Apply state to CAD UI & Update Cad-State
         self.cad_comp_widget.update_from_osdag_inputs(self.input_dict)
-
+        self.publish_custom_load_geometry(self.input_dict)
     #---------------------------------Docking-Icons-Functionality-START----------------------------------------------
 
     def input_dock_toggle(self):
