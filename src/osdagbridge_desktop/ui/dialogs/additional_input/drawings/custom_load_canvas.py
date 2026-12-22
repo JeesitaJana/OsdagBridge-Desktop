@@ -1,9 +1,7 @@
 import sys
-import json
 import math
-from pathlib import Path
 
-from PySide6.QtCore import QTimer, Qt, QRectF, QPointF
+from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsView,
@@ -21,9 +19,50 @@ from PySide6.QtGui import (
     QPainter,
     QPixmap,
 )
+from PySide6.QtWidgets import (
+    QGraphicsView,
+    QGraphicsScene,
+    QGraphicsPolygonItem,
+    QGraphicsRectItem,
+    QGraphicsLineItem,
+    QGraphicsSimpleTextItem,
+)
+from PySide6.QtGui import QPen, QBrush, QColor, QPolygonF, QPainter, QFont
+from PySide6.QtCore import Qt, QPointF, QRectF
+
+_PALETTE = {
+    "background": "#f5f7f9",
+    "deck": "#afafaf",
+    "deck_border": "#3c3c3c",
+    "support": "#969696",
+    "load": "#D32F2F",
+    "text": "#1a1a1a",
+    "text_title": "#1e293b",
+    "grid": "#d2d7dc",
+    "white": "#ffffff",
+}
+
+_W = 1000.0
+_H = 400.0
+_DECK_THICK = 40.0
+_MARGIN = 150.0
+_GRID_Y_OFFSET = 60.0
+_DIM_Y_OFFSET = 120.0
+_TITLE_Y = 50.0
+_ARROW_LEN = 80.0
+_ARROW_HEAD_W = 12.0
+_ARROW_HEAD_H = 18.0
+_ARROW_STROKE = 6.0
+_GIRDER_WIDTH_FRAC = 0.04
+_GIRDER_HEIGHT_FRAC = 1.5
+_GIRDER_POSITIONS = [0.2, 0.5, 0.8]
+_GIRDER_LABELS = ["G1", "G2", "G3"]
+_SUPPORT_W = 40.0
+_SUPPORT_H = 40.0
+_LINE_ARROW_DIST = 60.0
 
 
-class CustomLoadCanvas(QGraphicsView):
+class BridgePlanCanvas(QGraphicsView):
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -61,13 +100,6 @@ class CustomLoadCanvas(QGraphicsView):
         }
 
         self.draw_bridge_deck()
-
-        self.geometry_file = Path.home() / "osdagbridge_geometry.json"
-        self.last_received_data = None
-
-        self.geometry_timer = QTimer(self)
-        self.geometry_timer.timeout.connect(self.check_geometry_updates)
-        self.geometry_timer.start(300)
 
     # --------------------------------------------------
     # Helper functions
@@ -233,12 +265,14 @@ class CustomLoadCanvas(QGraphicsView):
         return x + (y - y_ref) * math.tan(math.radians(skew_angle))
 
     def add_skewed_band(self, x0, y_top, span, band_height, fill,
-                        outline="transparent", z_value=0):
+                        outline="transparent", z_value=0, y_ref=None):
         """Draw a longitudinal strip whose transverse end edges are skewed."""
         angle = float(self.geometry.get("skew_angle", 0.0))
-        x_top_left = self._skew_x(x0, y_top, y_top, angle)
+        if y_ref is None:
+            y_ref = y_top
+        x_top_left = self._skew_x(x0, y_top, y_ref, angle)
         x_top_right = x_top_left + span
-        x_bottom_left = self._skew_x(x0, y_top + band_height, y_top, angle)
+        x_bottom_left = self._skew_x(x0, y_top + band_height, y_ref, angle)
         x_bottom_right = x_bottom_left + span
 
         return self.add_polygon(
@@ -417,26 +451,6 @@ class CustomLoadCanvas(QGraphicsView):
 
         self.draw_bridge_deck()
 
-    def check_geometry_updates(self):
-        if not self.geometry_file.exists():
-            return
-
-        try:
-            with open(self.geometry_file, "r", encoding="utf-8") as file:
-                updated_geometry = json.load(file)
-
-            if updated_geometry == self.last_received_data:
-                return
-
-            self.update_geometry(**updated_geometry)
-            self.last_received_data = updated_geometry.copy()
-            print("Bridge CAD updated from OsdagBridge UI.")
-
-        except (OSError, json.JSONDecodeError) as error:
-            print("Could not read bridge geometry:", error)
-        except ValueError as error:
-            print("Invalid bridge geometry received:", error)
-
     # --------------------------------------------------
     # Draw bridge deck
     # --------------------------------------------------
@@ -458,10 +472,6 @@ class CustomLoadCanvas(QGraphicsView):
         median_enabled = self.geometry["median_enabled"]
         median_width = self.geometry["median_width"]
         skew_angle = float(self.geometry.get("skew_angle", 0.0))
-
-        # A disabled median must not cause errors when its stored height is zero.
-        if median_enabled and median_width > carriageway_width:
-            raise ValueError("Median width cannot be greater than carriageway width.")
 
         if footpath_mode == "NONE":
             effective_top_width = 0
@@ -501,18 +511,18 @@ class CustomLoadCanvas(QGraphicsView):
         if effective_top_width > 0:
             self.add_skewed_band(
                 x0, top_footpath_y, span, top_footpath_height,
-                footpath_color, "transparent", 0
+                footpath_color, "transparent", 0, y_ref=y0
             )
 
         self.add_skewed_band(
             x0, carriageway_y, span, carriageway_height,
-            carriageway_color, "transparent", 0
+            carriageway_color, "transparent", 0, y_ref=y0
         )
 
         if effective_bottom_width > 0:
             self.add_skewed_band(
                 x0, bottom_footpath_y, span, bottom_footpath_height,
-                footpath_color, "transparent", 0
+                footpath_color, "transparent", 0, y_ref=y0
             )
 
         # Median and crash barriers.
@@ -535,12 +545,6 @@ class CustomLoadCanvas(QGraphicsView):
             (crash_barrier_width / total_model_width) * total_width
             if crash_barrier_width > 0 else 0.0
         )
-        barrier_label = (
-            f"Crash Barrier ({crash_barrier_type}): "
-            f"W {crash_barrier_width:.2f} m, "
-            f"H {crash_barrier_height:.2f} m"
-        )
-
         if median_enabled and median_width > 0:
             median_height_drawing = (median_width / total_model_width) * total_width
             median_y = carriageway_y + (carriageway_height - median_height_drawing) / 2
@@ -548,10 +552,10 @@ class CustomLoadCanvas(QGraphicsView):
             # Draw a light concrete-grey median, then overlay a subtle
             # diagonal hatch. Both polygons use the same skewed outline so
             # the texture stays clipped to the median band.
-            median_top_left = self._skew_x(x0, median_y, median_y, skew_angle)
+            median_top_left = self._skew_x(x0, median_y, y0, skew_angle)
             median_top_right = median_top_left + span
             median_bottom_left = self._skew_x(
-                x0, median_y + median_height_drawing, median_y, skew_angle
+                x0, median_y + median_height_drawing, y0, skew_angle
             )
             median_bottom_right = median_bottom_left + span
             median_points = QPolygonF([
@@ -615,22 +619,22 @@ class CustomLoadCanvas(QGraphicsView):
         # Footpath-side barriers sit at the inner edge of the footpath.
         # The two-line representation is offset into the footpath, not
         # across the carriageway/footpath boundary.
-            elif barrier_spacing_drawing > 0 and footpath_mode != "NONE":
-                if effective_top_width > 0:
-                    top_barrier_center = carriageway_y - barrier_spacing_drawing / 2
+        elif barrier_spacing_drawing > 0 and footpath_mode != "NONE":
+            if effective_top_width > 0:
+                top_barrier_center = carriageway_y - barrier_spacing_drawing / 2
 
-                    self.add_crash_barrier_pair(
-                        x0, span, top_barrier_center, barrier_spacing_drawing,
-                        y0, skew_angle
-                    )
+                self.add_crash_barrier_pair(
+                    x0, span, top_barrier_center, barrier_spacing_drawing,
+                    y0, skew_angle
+                )
 
-                if effective_bottom_width > 0:
-                    bottom_barrier_center = bottom_footpath_y + barrier_spacing_drawing / 2
+            if effective_bottom_width > 0:
+                bottom_barrier_center = bottom_footpath_y + barrier_spacing_drawing / 2
 
-                    self.add_crash_barrier_pair(
-                        x0, span, bottom_barrier_center, barrier_spacing_drawing,
-                        y0, skew_angle
-                    )
+                self.add_crash_barrier_pair(
+                    x0, span, bottom_barrier_center, barrier_spacing_drawing,
+                    y0, skew_angle
+                )
         # No footpath and no median: crash barriers at both outer edges
         # of the carriageway.
         elif (
@@ -643,7 +647,7 @@ class CustomLoadCanvas(QGraphicsView):
 
             self.add_crash_barrier_pair(
                 x0, span, top_edge_center, barrier_spacing_drawing,
-                y0, skew_angle, barrier_label
+                y0, skew_angle
             )
             self.add_crash_barrier_pair(
                 x0, span, bottom_edge_center, barrier_spacing_drawing,
@@ -711,6 +715,12 @@ class CustomLoadCanvas(QGraphicsView):
         girder_spacing_drawing = (girder_spacing / total_model_width) * total_width
         total_girder_distance = (number_of_girders - 1) * girder_spacing_drawing
         if total_girder_distance > total_width:
+            warning = self.add_text(
+                x0, bridge_bottom + 35,
+                "Warning: Girder spacing reduced in preview to fit the deck.",
+                10, True,
+            )
+            warning.setDefaultTextColor(QColor("#c62828"))
 
             # Fit the girder layout inside the drawing width
             # so the remaining CAD annotations can be drawn.
@@ -868,6 +878,28 @@ class CustomLoadCanvas(QGraphicsView):
         self._cad_fit_rect = cad_fit_rect
         self.fitInView(self._cad_fit_rect, Qt.AspectRatioMode.KeepAspectRatio)
 
+
+    # --------------------------------------------------
+    # Zoom controls
+    # --------------------------------------------------
+
+    def zoom_in(self):
+        self.scale(1.2, 1.2)
+
+    def zoom_out(self):
+        self.scale(1 / 1.2, 1 / 1.2)
+
+    def reset_view(self):
+        fit_rect = getattr(self, "_cad_fit_rect", self.sceneRect())
+        self.fitInView(fit_rect, Qt.AspectRatioMode.KeepAspectRatio)
+
+    def wheelEvent(self, event):
+        if event.angleDelta().y() > 0:
+            self.zoom_in()
+        else:
+            self.zoom_out()
+        event.accept()
+
     # --------------------------------------------------
     # Resize event
     # --------------------------------------------------
@@ -884,7 +916,7 @@ class CustomLoadCanvas(QGraphicsView):
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    window = CustomLoadCanvas()
+    window = BridgePlanCanvas()
     window.resize(1500, 850)
     window.show()
     sys.exit(app.exec())
